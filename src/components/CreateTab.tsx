@@ -167,7 +167,7 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
               <label className="text-xs font-medium text-zinc-200">
                 1. Thumbnail Picture
               </label>
-              <span className="text-[11px] text-zinc-500">16:9 recommended · JPG, PNG, WebP, GIF</span>
+              <span className="text-[11px] text-zinc-500">JPG, PNG, WebP, GIF</span>
             </div>
 
             <input
@@ -188,7 +188,7 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                   alt="Uploaded PicLink thumbnail"
                   referrerPolicy="no-referrer"
                   onError={() => setPreviewImgError(true)}
-                  className="w-full aspect-video object-cover"
+                  className="w-full h-auto max-h-[420px] object-contain mx-auto block"
                 />
                 <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#0B0B0E] flex items-center justify-between gap-3">
                   <span className="text-xs text-emerald-400 truncate">
@@ -452,14 +452,14 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                       alt={title || 'Twitter PicLink thumbnail'}
                       referrerPolicy="no-referrer"
                       onError={() => setPreviewImgError(true)}
-                      className="w-full aspect-video object-cover bg-zinc-900 block"
+                      className="w-full h-auto max-h-[420px] object-contain bg-[#08080A] mx-auto block"
                     />
                   ) : createdLink?.image_url && !imageUrl ? (
                     <img
                       src={createdLink.image_url}
                       alt={createdLink.title || 'Twitter PicLink thumbnail'}
                       referrerPolicy="no-referrer"
-                      className="w-full aspect-video object-cover bg-zinc-900 block"
+                      className="w-full h-auto max-h-[420px] object-contain bg-[#08080A] mx-auto block"
                     />
                   ) : (
                     <div className="w-full aspect-video bg-gradient-to-br from-zinc-900 via-[#111115] to-emerald-950/25 flex flex-col items-center justify-center gap-2 px-4 text-center">

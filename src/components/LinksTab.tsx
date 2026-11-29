@@ -219,7 +219,7 @@ export function LinksTab({
                         src={item.image_url}
                         alt={item.title || item.slug}
                         referrerPolicy="no-referrer"
-                        className="w-20 h-12 rounded-lg object-cover border border-white/10 shrink-0 bg-zinc-900"
+                        className="w-20 h-14 rounded-lg object-contain border border-white/10 shrink-0 bg-[#08080A]"
                       />
                     ) : (
                       <div className="w-20 h-12 rounded-lg border border-white/10 bg-[#08080A] flex items-center justify-center shrink-0">

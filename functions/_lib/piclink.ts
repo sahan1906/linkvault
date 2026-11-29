@@ -128,7 +128,6 @@ export async function renderPicLinkPage(
   <meta property="og:description" content="${escapeHtml(pageDescription)}" />
   ${ogImageUrl ? `<meta property="og:image" content="${escapeHtml(ogImageUrl)}" />` : ''}
   ${ogImageUrl ? `<meta property="og:image:alt" content="${escapeHtml(pageTitle)}" />` : ''}
-  ${ogImageUrl ? `<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />` : ''}
   <meta name="twitter:card" content="${ogImageUrl ? 'summary_large_image' : 'summary'}" />
   <meta name="twitter:title" content="${escapeHtml(pageTitle)}" />
   <meta name="twitter:description" content="${escapeHtml(pageDescription)}" />
@@ -144,7 +143,7 @@ export async function renderPicLinkPage(
     .brand-logo{width:28px;height:28px;border-radius:8px;object-fit:cover;border:1px solid rgba(255,255,255,0.12);}
     .brand strong{color:#F4F4F6;font-size:15px;letter-spacing:-0.01em;}
     .card{background:#111115;border:1px solid rgba(255,255,255,0.1);border-radius:20px;overflow:hidden;}
-    .thumb{width:100%;aspect-ratio:16/9;background:#18181F;display:block;object-fit:cover;}
+    .thumb{width:100%;height:auto;max-height:70vh;background:#08080A;display:block;object-fit:contain;}
     .body{padding:22px;}
     .meta{font-size:12px;color:#10B981;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-bottom:8px;}
     h1{margin:0 0 8px;font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-0.015em;}
