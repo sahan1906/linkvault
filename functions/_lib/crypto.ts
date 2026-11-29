@@ -55,10 +55,6 @@ export async function hmacSha256Raw(key: Uint8Array | string, data: string): Pro
   return new Uint8Array(sig);
 }
 
-export async function hmacSha256Hex(key: Uint8Array | string, data: string): Promise<string> {
-  return bytesToHex(await hmacSha256Raw(key, data));
-}
-
 export async function signToken(payload: Record<string, unknown>, secret: string): Promise<string> {
   const body = bytesToBase64Url(encoder.encode(JSON.stringify(payload)));
   const sigBytes = await hmacSha256Raw(secret, body);
@@ -145,56 +141,6 @@ export async function verifyPlaintextConstantTime(input: string, expected: strin
   return timingSafeEqualBytes(a, b);
 }
 
-export interface VerifiedTelegramUser {
-  id: string;
-  username: string;
-  first_name: string;
-}
-
-export async function verifyTelegramInitData(
-  initData: string,
-  botToken: string
-): Promise<VerifiedTelegramUser | null> {
-  if (!initData || !botToken) return null;
-  try {
-    const params = new URLSearchParams(initData);
-    const hash = params.get('hash');
-    if (!hash) return null;
-
-    const entries: [string, string][] = [];
-    params.forEach((value, key) => {
-      if (key !== 'hash') entries.push([key, value]);
-    });
-    entries.sort((a, b) => a[0].localeCompare(b[0]));
-    const dataCheckString = entries.map(([k, v]) => `${k}=${v}`).join('\n');
-
-    const secretKey = await hmacSha256Raw('WebAppData', botToken);
-    const calculatedHex = await hmacSha256Hex(secretKey, dataCheckString);
-
-    const a = encoder.encode(calculatedHex.toLowerCase());
-    const b = encoder.encode(hash.toLowerCase());
-    if (!timingSafeEqualBytes(a, b)) return null;
-
-    const authDate = Number(params.get('auth_date') || '0');
-    if (authDate > 0 && Math.abs(Date.now() / 1000 - authDate) > 86400 * 7) {
-      return null;
-    }
-
-    const userStr = params.get('user');
-    if (!userStr) return null;
-    const userObj = JSON.parse(userStr) as { id?: number | string; username?: string; first_name?: string };
-    if (!userObj.id) return null;
-
-    return {
-      id: String(userObj.id),
-      username: (userObj.username || userObj.first_name || `user_${userObj.id}`).slice(0, 64),
-      first_name: (userObj.first_name || '').slice(0, 64),
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function randomSlug(length = 6): string {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
   const bytes = new Uint8Array(length);
@@ -216,17 +162,6 @@ export function randomFileId(): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
   return `img_${bytesToHex(bytes)}`;
-}
-
-export function randomGateSessionId(): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  let out = '';
-  for (let i = 0; i < 16; i++) {
-    out += alphabet[bytes[i] % alphabet.length];
-  }
-  return `gate_${out}`;
 }
 
 let ephemeralSecret: string | null = null;

@@ -1,5 +1,4 @@
--- LinkVault Cloudflare D1 (SQLite) Schema
--- Apply with: wrangler d1 execute linkvault-db --file=./schema.sql
+-- LinkVault PicLinks Schema (Cloudflare D1 / SQLite)
 
 CREATE TABLE IF NOT EXISTS users (
   telegram_id TEXT PRIMARY KEY,
@@ -30,38 +29,6 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE INDEX IF NOT EXISTS idx_links_owner ON links(owner_telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_links_slug ON links(slug);
 
-CREATE TABLE IF NOT EXISTS click_logs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dedupe_key TEXT NOT NULL,
-  day_bucket TEXT NOT NULL,
-  link_id INTEGER NOT NULL,
-  country TEXT NOT NULL DEFAULT 'GLOBAL',
-  credited INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  UNIQUE(dedupe_key, day_bucket),
-  FOREIGN KEY (link_id) REFERENCES links(id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_click_logs_link_day ON click_logs(link_id, day_bucket);
-CREATE INDEX IF NOT EXISTS idx_click_logs_day ON click_logs(day_bucket);
-
-CREATE TABLE IF NOT EXISTS withdrawals (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  telegram_id TEXT NOT NULL,
-  username TEXT NOT NULL DEFAULT '',
-  amount_micros INTEGER NOT NULL,
-  method TEXT NOT NULL,
-  payout_address TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  tx_proof TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  processed_at INTEGER,
-  FOREIGN KEY (telegram_id) REFERENCES users(telegram_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_withdrawals_user ON withdrawals(telegram_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status, processed_at DESC);
-
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -84,33 +51,3 @@ CREATE TABLE IF NOT EXISTS uploaded_images (
   data_base64 TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS gate_sessions (
-  id TEXT PRIMARY KEY,
-  api_key_owner_id TEXT NOT NULL,
-  external_user_id TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL DEFAULT 'Complete steps to unlock',
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  completed_at TIMESTAMP,
-  expires_at TIMESTAMP NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_gate_sessions_owner ON gate_sessions(api_key_owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_gate_sessions_expires ON gate_sessions(expires_at);
-
-
-CREATE TABLE IF NOT EXISTS gate_sessions (
-  id TEXT PRIMARY KEY,
-  api_key_owner_id TEXT NOT NULL,
-  external_user_id TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL DEFAULT 'Complete steps to unlock',
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  completed_at TIMESTAMP,
-  expires_at TIMESTAMP NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_gate_sessions_owner ON gate_sessions(api_key_owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_gate_sessions_expires ON gate_sessions(expires_at);
-

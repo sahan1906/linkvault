@@ -1,77 +1,77 @@
 import {
+  ArrowUpRight,
   Check,
   Copy,
-  ExternalLink,
+  Eye,
   Image as ImageIcon,
   Link2,
-  Play,
   QrCode,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { apiFetch } from '../lib/api.ts';
-import { copyToClipboard, formatMicros, triggerHaptic } from '../lib/telegram.ts';
 import type { BootstrapResponse, LinkItem } from '../lib/types.ts';
+import { copyToClipboard, preparePicLinkImageFile } from '../lib/utils.ts';
 import { QrModal } from './QrModal.tsx';
 
 interface CreateTabProps {
   data: BootstrapResponse;
   onLinkCreated: (link: LinkItem) => void;
-  onPreviewUnlock: (slug: string) => void;
 }
 
-export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabProps) {
-  const { user, stats, settings, demo_slug } = data;
-  const currency = settings.currency_label || 'USDT';
+export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
+  const { settings, origin } = data;
 
   const [destinationUrl, setDestinationUrl] = useState('');
-  const [customSlug, setCustomSlug] = useState('');
-  const [expiry, setExpiry] = useState<'never' | '24h' | '7d'>('never');
-  const [enablePicLink, setEnablePicLink] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [customSlug, setCustomSlug] = useState('');
+  const [expiry, setExpiry] = useState<'never' | '24h' | '7d'>('never');
+
+  const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadNote, setUploadNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdLink, setCreatedLink] = useState<LinkItem | null>(null);
-  const [copiedField, setCopiedField] = useState<'tg' | 'pic' | null>(null);
+  const [copiedPicLink, setCopiedPicLink] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [previewImgError, setPreviewImgError] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleUploadFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
-      setError('Thumbnail image must be smaller than 4 MB.');
-      return;
-    }
+  const handleUploadFile = async (rawFile: File | undefined) => {
+    if (!rawFile) return;
     setError('');
     setUploadNote('');
     setUploading(true);
     try {
+      const preparedFile = await preparePicLinkImageFile(rawFile);
       const form = new FormData();
-      form.append('file', file);
-      const res = await apiFetch<{ url: string; storage: string }>('/api/upload', {
+      form.append('file', preparedFile);
+      const res = await apiFetch<{ url: string }>('/api/upload', {
         method: 'POST',
         body: form,
         isFormData: true,
       });
       setImageUrl(res.url);
       setPreviewImgError(false);
-      setUploadNote(
-        res.storage === 'telegram'
-          ? 'Stored via Telegram Storage Channel proxy'
-          : 'Uploaded and proxied via /api/img'
-      );
-      triggerHaptic('success');
+      setUploadNote('Image uploaded and ready for X/Twitter cards');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image upload failed');
-      triggerHaptic('error');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      handleUploadFile(file);
     }
   };
 
@@ -79,7 +79,7 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
     e.preventDefault();
     setError('');
     if (!destinationUrl.trim()) {
-      setError('Enter a destination URL starting with https://');
+      setError('Enter a destination link starting with https://');
       return;
     }
 
@@ -91,9 +91,9 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
           destination_url: destinationUrl.trim(),
           slug: customSlug.trim() || undefined,
           expiry,
-          title: enablePicLink ? title.trim() : '',
-          description: enablePicLink ? description.trim() : '',
-          image_url: enablePicLink ? imageUrl.trim() : '',
+          title: title.trim(),
+          description: description.trim(),
+          image_url: imageUrl.trim(),
         },
       });
       setCreatedLink(res.link);
@@ -104,94 +104,54 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
       setDescription('');
       setImageUrl('');
       setUploadNote('');
-      triggerHaptic('success');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create link');
-      triggerHaptic('error');
+      setError(err instanceof Error ? err.message : 'Could not create PicLink');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCopy = async (text: string, field: 'tg' | 'pic') => {
-    const ok = await copyToClipboard(text);
+  const handleCopyPicLink = async () => {
+    if (!createdLink) return;
+    const ok = await copyToClipboard(createdLink.piclink_url);
     if (ok) {
-      setCopiedField(field);
-      setTimeout(() => setCopiedField(null), 1800);
+      setCopiedPicLink(true);
+      setTimeout(() => setCopiedPicLink(false), 1800);
     }
   };
 
   const previewDomain = (() => {
     try {
-      return destinationUrl.trim() ? new URL(destinationUrl.trim()).hostname.replace(/^www\./, '') : 'destination.com';
+      return destinationUrl.trim()
+        ? new URL(destinationUrl.trim()).hostname.replace(/^www\./, '')
+        : 'yourdomain.com';
     } catch {
-      return 'destination.com';
+      return 'yourdomain.com';
+    }
+  })();
+
+  const hostDomain = (() => {
+    try {
+      return new URL(origin || window.location.origin).hostname.replace(/^www\./, '');
+    } catch {
+      return window.location.hostname || 'linkvault.app';
     }
   })();
 
   return (
     <div className="space-y-6">
-      {/* Earnings & Activity Summary Strip */}
-      <section aria-label="Earnings summary" className="bg-[#111115] border border-white/10 rounded-2xl overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
-          <div className="p-4 sm:p-5 border-r border-white/10 lg:border-r-0">
-            <p className="text-xs text-zinc-400">Available Balance</p>
-            <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-400 tabular-nums">
-              {formatMicros(user.balance_micros, currency)}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5">
-            <p className="text-xs text-zinc-400">Today&apos;s Verified Views</p>
-            <p className="mt-1.5 font-mono text-2xl font-semibold text-white tabular-nums">
-              {stats.today_verified_views.toLocaleString()}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5 border-r border-white/10 lg:border-r-0">
-            <p className="text-xs text-zinc-400">Total Verified Views</p>
-            <p className="mt-1.5 font-mono text-2xl font-semibold text-white tabular-nums">
-              {stats.total_verified_views.toLocaleString()}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5">
-            <p className="text-xs text-zinc-400">Current Rate / 1K Views</p>
-            <p className="mt-1.5 font-mono text-2xl font-semibold text-zinc-100 tabular-nums">
-              {formatMicros(stats.current_rate_micros, currency)}
-            </p>
-          </div>
-        </div>
-
-        <div className="px-4 sm:px-5 py-3.5 border-t border-white/10 bg-white/[0.02] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-white">
-              Preview Visitor Unlock Flow
-            </p>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              See the exact unlock screen visitors experience before opening your destination link.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onPreviewUnlock(demo_slug)}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Preview Unlock Flow</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Creator Workspace: Form + Live Preview / Output */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: PicLink Creator Form */}
         <form
           onSubmit={handleSubmit}
           className="lg:col-span-7 bg-[#111115] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5"
         >
           <div>
-            <h2 className="text-lg font-semibold text-white tracking-tight">
-              Create Monetized Link
-            </h2>
+            <h1 className="text-lg font-semibold text-white tracking-tight">
+              Create PicLink
+            </h1>
             <p className="text-xs text-zinc-400 mt-1">
-              Generates a 1-tap Telegram Mini App link, a Social PicLink card, and a downloadable QR code.
+              Upload a thumbnail picture and add your destination URL. Post the generated PicLink on X/Twitter to display a clickable image card that redirects straight to your link.
             </p>
           </div>
 
@@ -201,10 +161,118 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
             </div>
           )}
 
-          {/* Destination URL */}
-          <div>
-            <label htmlFor="dest-url" className="block text-xs font-medium text-zinc-300 mb-1.5">
-              Destination URL
+          {/* 1. Thumbnail Image Upload */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-zinc-200">
+                1. Thumbnail Picture
+              </label>
+              <span className="text-[11px] text-zinc-500">16:9 recommended · JPG, PNG, WebP, GIF</span>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                handleUploadFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+
+            {imageUrl && !previewImgError ? (
+              <div className="relative rounded-xl overflow-hidden border border-white/15 bg-[#08080A]">
+                <img
+                  src={imageUrl}
+                  alt="Uploaded PicLink thumbnail"
+                  referrerPolicy="no-referrer"
+                  onError={() => setPreviewImgError(true)}
+                  className="w-full aspect-video object-cover"
+                />
+                <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#0B0B0E] flex items-center justify-between gap-3">
+                  <span className="text-xs text-emerald-400 truncate">
+                    {uploadNote || 'Thumbnail image attached'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[34px] px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white whitespace-nowrap shrink-0"
+                    >
+                      {uploading ? 'Uploading...' : 'Replace'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageUrl('');
+                        setUploadNote('');
+                        setPreviewImgError(false);
+                      }}
+                      className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-white/10 hover:border-red-500/40 text-zinc-400 hover:text-red-300"
+                      aria-label="Remove thumbnail image"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`rounded-xl border border-dashed px-5 py-8 text-center transition-colors cursor-pointer ${
+                  dragActive
+                    ? 'border-emerald-400 bg-emerald-500/10'
+                    : 'border-white/15 bg-[#08080A] hover:border-emerald-500/45 hover:bg-white/[0.02]'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-400 flex items-center justify-center mx-auto mb-3">
+                  <Upload className="w-5 h-5" />
+                </div>
+                <p className="text-sm font-medium text-white">
+                  {uploading ? 'Optimizing & uploading image...' : 'Click or drag & drop an image here'}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  This picture appears as the large clickable thumbnail on X / Twitter
+                </p>
+              </div>
+            )}
+
+            <div>
+              <input
+                id="pic-img-url"
+                type="text"
+                value={imageUrl}
+                onChange={(e) => {
+                  setImageUrl(e.target.value);
+                  setPreviewImgError(false);
+                  setUploadNote('');
+                }}
+                placeholder="Or paste an image URL (https://...)"
+                className="w-full min-h-[42px] rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 text-xs text-white placeholder:text-zinc-500"
+              />
+            </div>
+          </div>
+
+          {/* 2. Destination URL */}
+          <div className="pt-4 border-t border-white/10">
+            <label htmlFor="dest-url" className="block text-xs font-medium text-zinc-200 mb-1.5">
+              2. Destination Link
             </label>
             <input
               id="dest-url"
@@ -212,305 +280,218 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
               required
               value={destinationUrl}
               onChange={(e) => setDestinationUrl(e.target.value)}
-              placeholder="https://example.com/resource"
+              placeholder="https://example.com/your-target-page"
               className="w-full min-h-[46px] rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 text-sm text-white placeholder:text-zinc-500 transition-colors"
             />
+            <p className="text-[11px] text-zinc-500 mt-1.5">
+              Anyone clicking your PicLink on X/Twitter is redirected immediately to this URL.
+            </p>
           </div>
 
-          {/* Custom Slug + Expiry */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* 3. Card Title, Description, Slug & Expiry */}
+          <div className="pt-4 border-t border-white/10 space-y-4">
             <div>
-              <label htmlFor="custom-slug" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                Custom Slug <span className="text-zinc-500">(optional)</span>
+              <label htmlFor="pic-title" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                Card Title <span className="text-zinc-500">(optional · shown on social card)</span>
               </label>
-              <div className="flex items-center rounded-xl bg-[#08080A] border border-white/10 focus-within:border-emerald-500/60 transition-colors">
-                <span className="pl-3.5 pr-1 font-mono text-xs text-zinc-500 select-none">/r/</span>
-                <input
-                  id="custom-slug"
-                  type="text"
-                  value={customSlug}
-                  onChange={(e) => setCustomSlug(e.target.value)}
-                  placeholder="my-pack"
-                  maxLength={40}
-                  className="w-full min-h-[44px] bg-transparent pr-3.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:outline-none"
-                />
-              </div>
+              <input
+                id="pic-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={120}
+                placeholder="e.g. Watch Full Breakdown / Open Resource"
+                className="w-full min-h-[44px] rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 text-sm text-white placeholder:text-zinc-500"
+              />
             </div>
 
             <div>
-              <span className="block text-xs font-medium text-zinc-300 mb-1.5">
-                Link Expiry
-              </span>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-[#08080A] border border-white/10 rounded-xl">
-                {(['never', '24h', '7d'] as const).map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setExpiry(opt)}
-                    className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                      expiry === opt
-                        ? 'bg-white/10 text-white'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {opt === 'never' ? 'Never' : opt}
-                  </button>
-                ))}
-              </div>
+              <label htmlFor="pic-desc" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                Card Description <span className="text-zinc-500">(optional)</span>
+              </label>
+              <textarea
+                id="pic-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={280}
+                placeholder="Short summary for OpenGraph & link previews."
+                className="w-full rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 resize-none"
+              />
             </div>
-          </div>
 
-          {/* PicLink Toggle */}
-          <div className="pt-4 border-t border-white/10">
-            <div className="flex items-center justify-between gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <p className="text-sm font-medium text-white">PicLink Social Card</p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Add a custom title, description, and large thumbnail for X, Facebook &amp; WhatsApp.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enablePicLink}
-                onClick={() => setEnablePicLink((v) => !v)}
-                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                  enablePicLink
-                    ? 'bg-emerald-500 border-emerald-400'
-                    : 'bg-[#08080A] border-white/15'
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                    enablePicLink ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {enablePicLink && (
-              <div className="mt-4 space-y-4">
-                <div>
-                  <label htmlFor="pic-title" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Card Title
-                  </label>
+                <label htmlFor="custom-slug" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Custom Slug <span className="text-zinc-500">(optional)</span>
+                </label>
+                <div className="flex items-center rounded-xl bg-[#08080A] border border-white/10 focus-within:border-emerald-500/60 transition-colors">
+                  <span className="pl-3.5 pr-1 font-mono text-xs text-zinc-500 select-none">/r/</span>
                   <input
-                    id="pic-title"
+                    id="custom-slug"
                     type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    maxLength={120}
-                    placeholder="e.g. 2026 Creator Presets & LUT Bundle"
-                    className="w-full min-h-[44px] rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 text-sm text-white placeholder:text-zinc-500"
+                    value={customSlug}
+                    onChange={(e) => setCustomSlug(e.target.value)}
+                    placeholder="my-card"
+                    maxLength={40}
+                    className="w-full min-h-[44px] bg-transparent pr-3.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                   />
-                </div>
-
-                <div>
-                  <label htmlFor="pic-desc" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Card Description
-                  </label>
-                  <textarea
-                    id="pic-desc"
-                    rows={2}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    maxLength={280}
-                    placeholder="Short summary shown beneath the thumbnail on social platforms."
-                    className="w-full rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 resize-none"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="pic-img" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Thumbnail Image (URL or Free Upload)
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      id="pic-img"
-                      type="text"
-                      value={imageUrl}
-                      onChange={(e) => {
-                        setImageUrl(e.target.value);
-                        setPreviewImgError(false);
-                      }}
-                      placeholder="https://... or upload below"
-                      className="flex-1 min-h-[44px] rounded-xl bg-[#08080A] border border-white/10 focus:border-emerald-500/60 focus:outline-none px-3.5 text-sm text-white placeholder:text-zinc-500"
-                    />
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(e) => handleUploadFile(e.target.files?.[0])}
-                    />
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[44px] px-4 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Upload className="w-4 h-4" />
-                      <span>{uploading ? 'Uploading...' : 'Upload Image'}</span>
-                    </button>
-                  </div>
-                  {uploadNote && (
-                    <p className="text-[11px] text-emerald-400 mt-1.5">{uploadNote}</p>
-                  )}
                 </div>
               </div>
-            )}
+
+              <div>
+                <span className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Link Expiry
+                </span>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#08080A] border border-white/10 rounded-xl">
+                  {(['never', '24h', '7d'] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setExpiry(opt)}
+                      className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        expiry === opt
+                          ? 'bg-white/10 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt === 'never' ? 'Never' : opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
           <button
             type="submit"
-            disabled={submitting}
-            className="w-full min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+            disabled={submitting || uploading}
+            className="w-full min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
             <Link2 className="w-4 h-4" />
-            <span>{submitting ? 'Generating Links...' : 'Create Short Link & PicLink'}</span>
+            <span>{submitting ? 'Creating PicLink...' : 'Create PicLink'}</span>
           </button>
         </form>
 
-        {/* Right Column: Created Result or Live PicLink Preview */}
+        {/* Right Column: Generated PicLink + Live X/Twitter Card Preview */}
         <div className="lg:col-span-5 space-y-5">
-          {createdLink ? (
+          {createdLink && (
             <section className="bg-[#111115] border border-emerald-500/35 rounded-2xl p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-medium text-emerald-400">Link Ready to Share</p>
-                  <h3 className="text-base font-semibold text-white mt-0.5 truncate">
-                    {createdLink.title || `/${createdLink.slug}`}
-                  </h3>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-emerald-400">PicLink Ready — Post on X / Twitter</p>
+                  <h2 className="text-base font-semibold text-white mt-0.5 truncate">
+                    {createdLink.title || `/r/${createdLink.slug}`}
+                  </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setQrOpen(true)}
-                  className="min-h-[40px] px-3 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <QrCode className="w-4 h-4" />
                   <span>QR Code</span>
                 </button>
               </div>
 
-              {/* Telegram Direct Link */}
-              <div className="pt-3 border-t border-white/10 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-zinc-200">Telegram Direct Link</span>
-                  <span className="text-zinc-500">Opens Mini App in 1 tap</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 truncate rounded-xl bg-[#08080A] border border-white/10 px-3 py-2.5 font-mono text-xs text-emerald-300">
-                    {createdLink.telegram_url}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(createdLink.telegram_url, 'tg')}
-                    className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors shrink-0"
-                    aria-label="Copy Telegram Direct Link"
-                  >
-                    {copiedField === 'tg' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Social PicLink */}
-              <div className="pt-3 border-t border-white/10 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-zinc-200">Social PicLink</span>
-                  <span className="text-zinc-500">X · Facebook · WhatsApp</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 truncate rounded-xl bg-[#08080A] border border-white/10 px-3 py-2.5 font-mono text-xs text-zinc-200">
-                    {createdLink.piclink_url}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(createdLink.piclink_url, 'pic')}
-                    className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-white transition-colors shrink-0"
-                    aria-label="Copy Social PicLink"
-                  >
-                    {copiedField === 'pic' ? (
-                      <Check className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 min-w-0 truncate rounded-xl bg-[#08080A] border border-white/10 px-3 py-2.5 font-mono text-xs text-emerald-300">
+                  {createdLink.piclink_url}
+                </code>
+                <button
+                  type="button"
+                  onClick={handleCopyPicLink}
+                  className="min-h-[42px] px-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedPicLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedPicLink ? 'Copied' : 'Copy'}</span>
+                </button>
               </div>
 
               <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onPreviewUnlock(createdLink.slug)}
-                  className="min-h-[42px] rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.07] text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Test Unlock</span>
-                </button>
                 <a
-                  href={`/r/${encodeURIComponent(createdLink.slug)}`}
+                  href={createdLink.preview_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[42px] rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.07] text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[40px] rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.07] text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Open PicLink Page</span>
+                  <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Preview Card</span>
+                </a>
+                <a
+                  href={createdLink.piclink_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.07] text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5 text-zinc-300" />
+                  <span>Test Redirect</span>
                 </a>
               </div>
             </section>
-          ) : null}
+          )}
 
-          {/* Live Social Card Preview */}
+          {/* Live X / Twitter Card Preview */}
           <section className="bg-[#111115] border border-white/10 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-zinc-200">
-                Social Card Preview
-              </h3>
+              <h2 className="text-xs font-semibold text-zinc-200">
+                X / Twitter Card Preview
+              </h2>
               <span className="text-xs text-zinc-500 font-mono">
-                /r/{customSlug.trim() || 'slug'}
+                /r/{customSlug.trim() || createdLink?.slug || 'slug'}
               </span>
             </div>
 
-            <div className="p-5">
-              <div className="rounded-xl border border-white/10 overflow-hidden bg-[#08080A]">
-                {enablePicLink && imageUrl && !previewImgError ? (
-                  <img
-                    src={imageUrl}
-                    alt={title || 'PicLink preview'}
-                    referrerPolicy="no-referrer"
-                    onError={() => setPreviewImgError(true)}
-                    className="w-full aspect-video object-cover bg-zinc-900"
-                  />
-                ) : (
-                  <div className="w-full aspect-video bg-gradient-to-br from-zinc-900 via-[#111115] to-emerald-950/30 flex flex-col items-center justify-center gap-2 px-4 text-center">
-                    <ImageIcon className="w-6 h-6 text-zinc-600" />
-                    <span className="text-xs text-zinc-500">
-                      {enablePicLink
-                        ? 'Paste an image URL or upload a 16:9 thumbnail'
-                        : 'Enable PicLink Card to attach a custom social thumbnail'}
-                    </span>
-                  </div>
-                )}
-                <div className="p-4">
-                  <p className="text-[11px] font-mono text-emerald-400 truncate">
-                    {settings.site_name} · {previewDomain}
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-white line-clamp-1">
-                    {(enablePicLink && title.trim()) || `Unlock ${previewDomain}`}
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-400 line-clamp-2 leading-relaxed">
-                    {(enablePicLink && description.trim()) ||
-                      'Watch a short sponsored ad in Telegram to unlock this verified destination.'}
-                  </p>
+            <div className="p-5 space-y-4">
+              {/* Mocked X / Twitter feed card frame */}
+              <div className="rounded-2xl border border-white/15 overflow-hidden bg-[#08080A]">
+                <div className="relative">
+                  {imageUrl && !previewImgError ? (
+                    <img
+                      src={imageUrl}
+                      alt={title || 'Twitter PicLink thumbnail'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setPreviewImgError(true)}
+                      className="w-full aspect-video object-cover bg-zinc-900 block"
+                    />
+                  ) : createdLink?.image_url && !imageUrl ? (
+                    <img
+                      src={createdLink.image_url}
+                      alt={createdLink.title || 'Twitter PicLink thumbnail'}
+                      referrerPolicy="no-referrer"
+                      className="w-full aspect-video object-cover bg-zinc-900 block"
+                    />
+                  ) : (
+                    <div className="w-full aspect-video bg-gradient-to-br from-zinc-900 via-[#111115] to-emerald-950/25 flex flex-col items-center justify-center gap-2 px-4 text-center">
+                      <ImageIcon className="w-6 h-6 text-zinc-600" />
+                      <span className="text-xs text-zinc-500">
+                        Upload an image on the left to preview your X / Twitter thumbnail
+                      </span>
+                    </div>
+                  )}
+                  <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/75 text-[11px] font-medium text-white backdrop-blur-sm">
+                    {title.trim() || createdLink?.title || hostDomain}
+                  </span>
+                </div>
+
+                <div className="px-3.5 py-2.5 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-400 truncate">
+                    From {hostDomain} → {createdLink?.domain || previewDomain}
+                  </span>
+                  <span className="font-mono text-[11px] text-emerald-400 shrink-0">
+                    summary_large_image
+                  </span>
                 </div>
               </div>
 
-              <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-zinc-400">
-                <span>Transparent CPM tiers</span>
-                <span className="font-mono text-zinc-300 tabular-nums">
-                  T1 {formatMicros(settings.rate_tier1_micros, currency)} · IN{' '}
-                  {formatMicros(settings.rate_in_micros, currency)}
-                </span>
+              <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs text-zinc-400 leading-relaxed">
+                <p>
+                  <strong className="text-zinc-200 font-medium">How it works:</strong>{' '}
+                  When you paste your PicLink in a post on X/Twitter, Twitter&apos;s crawler reads the <code className="font-mono text-zinc-300">twitter:image</code> card and shows your picture as a clickable thumbnail.
+                </p>
+                <p>
+                  When any person clicks that card, {settings.site_name} immediately redirects them to your destination URL.
+                </p>
               </div>
             </div>
           </section>
@@ -523,7 +504,6 @@ export function CreateTab({ data, onLinkCreated, onPreviewUnlock }: CreateTabPro
           onClose={() => setQrOpen(false)}
           slug={createdLink.slug}
           title={createdLink.title}
-          telegramUrl={createdLink.telegram_url}
           piclinkUrl={createdLink.piclink_url}
         />
       )}

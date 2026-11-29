@@ -1,6 +1,6 @@
 {
   "name": "LinkVault",
-  "description": "AdsGram-ready Telegram Mini App for revenue-sharing link shortening, custom social PicLinks, downloadable QR codes, and developer API.",
+  "description": "Create shareable PicLinks with custom social thumbnails for X/Twitter that redirect visitors straight to your destination URL.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

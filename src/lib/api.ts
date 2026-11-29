@@ -1,5 +1,3 @@
-import { getTelegramInitData } from './telegram.ts';
-
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -17,10 +15,6 @@ interface RequestOptions {
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
-  const initData = getTelegramInitData();
-  if (initData) {
-    headers['X-Telegram-Init-Data'] = initData;
-  }
   if (options.adminToken) {
     headers['Authorization'] = `Bearer ${options.adminToken}`;
   }
