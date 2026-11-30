@@ -12,7 +12,13 @@ import {
 import { useRef, useState } from 'react';
 import { apiFetch } from '../lib/api.ts';
 import type { BootstrapResponse, LinkItem } from '../lib/types.ts';
-import { copyToClipboard, preparePicLinkImageFile } from '../lib/utils.ts';
+import {
+  copyToClipboard,
+  getImageDimensions,
+  type ImageDimensions,
+  type PicLinkFrameMode,
+  preparePicLinkImageFile,
+} from '../lib/utils.ts';
 import { QrModal } from './QrModal.tsx';
 
 interface CreateTabProps {
@@ -30,6 +36,10 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
   const [customSlug, setCustomSlug] = useState('');
   const [expiry, setExpiry] = useState<'never' | '24h' | '7d'>('never');
 
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [rawDimensions, setRawDimensions] = useState<ImageDimensions | null>(null);
+  const [frameMode, setFrameMode] = useState<PicLinkFrameMode>('fit_blur');
+
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadNote, setUploadNote] = useState('');
@@ -42,13 +52,12 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleUploadFile = async (rawFile: File | undefined) => {
-    if (!rawFile) return;
+  const uploadWithMode = async (file: File, mode: PicLinkFrameMode, dims: ImageDimensions | null) => {
     setError('');
     setUploadNote('');
     setUploading(true);
     try {
-      const preparedFile = await preparePicLinkImageFile(rawFile);
+      const preparedFile = await preparePicLinkImageFile(file, mode);
       const form = new FormData();
       form.append('file', preparedFile);
       const res = await apiFetch<{ url: string }>('/api/upload', {
@@ -58,12 +67,42 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
       });
       setImageUrl(res.url);
       setPreviewImgError(false);
-      setUploadNote('Image uploaded and ready for X/Twitter cards');
+      if (mode === 'fit_blur' || mode === 'fit_dark') {
+        setUploadNote('Full image fitted inside 1200×628 X card (no cropping)');
+      } else if (dims) {
+        setUploadNote(`Original image (${dims.width}×${dims.height})`);
+      } else {
+        setUploadNote('Image uploaded');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image upload failed');
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleUploadFile = async (rawFile: File | undefined) => {
+    if (!rawFile) return;
+    setSelectedFile(rawFile);
+    let dims: ImageDimensions | null = null;
+    try {
+      dims = await getImageDimensions(rawFile);
+      setRawDimensions(dims);
+    } catch {
+      setRawDimensions(null);
+    }
+
+    const ratio = dims ? dims.width / Math.max(1, dims.height) : 1;
+    // X/Twitter summary_large_image forces 1.91:1 (~16:9). Automatically fit tall/square photos so X doesn't crop half the image.
+    const defaultMode: PicLinkFrameMode = ratio < 1.45 ? 'fit_blur' : 'original';
+    setFrameMode(defaultMode);
+    await uploadWithMode(rawFile, defaultMode, dims);
+  };
+
+  const handleChangeFrameMode = async (nextMode: PicLinkFrameMode) => {
+    if (nextMode === frameMode || !selectedFile || uploading) return;
+    setFrameMode(nextMode);
+    await uploadWithMode(selectedFile, nextMode, rawDimensions);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -103,6 +142,8 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
       setTitle('');
       setDescription('');
       setImageUrl('');
+      setSelectedFile(null);
+      setRawDimensions(null);
       setUploadNote('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create PicLink');
@@ -137,6 +178,11 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
       return window.location.hostname || 'linkvault.app';
     }
   })();
+
+  const isTallOriginal =
+    frameMode === 'original' &&
+    rawDimensions !== null &&
+    rawDimensions.width / Math.max(1, rawDimensions.height) < 1.45;
 
   return (
     <div className="space-y-6">
@@ -182,7 +228,7 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
             />
 
             {imageUrl && !previewImgError ? (
-              <div className="relative rounded-xl overflow-hidden border border-white/15 bg-[#08080A]">
+              <div className="rounded-xl overflow-hidden border border-white/15 bg-[#08080A]">
                 <img
                   src={imageUrl}
                   alt="Uploaded PicLink thumbnail"
@@ -190,9 +236,41 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                   onError={() => setPreviewImgError(true)}
                   className="w-full h-auto max-h-[420px] object-contain mx-auto block"
                 />
+
+                {selectedFile && (
+                  <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#08080A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-400">
+                      X Card Framing
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-[#111115] border border-white/10 rounded-lg">
+                      {(
+                        [
+                          ['fit_blur', 'Full (Blur)'],
+                          ['fit_dark', 'Full (Dark)'],
+                          ['original', 'Original'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => handleChangeFrameMode(mode)}
+                          className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            frameMode === mode
+                              ? 'bg-emerald-500 text-zinc-950 font-semibold'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#0B0B0E] flex items-center justify-between gap-3">
                   <span className="text-xs text-emerald-400 truncate">
-                    {uploadNote || 'Thumbnail image attached'}
+                    {uploading ? 'Processing & uploading...' : uploadNote || 'Thumbnail image attached'}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -207,6 +285,8 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                       type="button"
                       onClick={() => {
                         setImageUrl('');
+                        setSelectedFile(null);
+                        setRawDimensions(null);
                         setUploadNote('');
                         setPreviewImgError(false);
                       }}
@@ -245,10 +325,10 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                   <Upload className="w-5 h-5" />
                 </div>
                 <p className="text-sm font-medium text-white">
-                  {uploading ? 'Optimizing & uploading image...' : 'Click or drag & drop an image here'}
+                  {uploading ? 'Preparing & uploading image...' : 'Click or drag & drop an image here'}
                 </p>
                 <p className="text-xs text-zinc-500 mt-1">
-                  This picture appears as the large clickable thumbnail on X / Twitter
+                  Portrait &amp; square images automatically fit inside X&apos;s card frame so nothing gets cropped
                 </p>
               </div>
             )}
@@ -260,6 +340,8 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                 value={imageUrl}
                 onChange={(e) => {
                   setImageUrl(e.target.value);
+                  setSelectedFile(null);
+                  setRawDimensions(null);
                   setPreviewImgError(false);
                   setUploadNote('');
                 }}
@@ -435,7 +517,7 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
           <section className="bg-[#111115] border border-white/10 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
               <h2 className="text-xs font-semibold text-zinc-200">
-                X / Twitter Card Preview
+                How X / Twitter Displays Your Card
               </h2>
               <span className="text-xs text-zinc-500 font-mono">
                 /r/{customSlug.trim() || createdLink?.slug || 'slug'}
@@ -443,7 +525,7 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Mocked X / Twitter feed card frame */}
+              {/* Accurate X 1.91:1 summary_large_image container simulation */}
               <div className="rounded-2xl border border-white/15 overflow-hidden bg-[#08080A]">
                 <div className="relative">
                   {imageUrl && !previewImgError ? (
@@ -452,20 +534,20 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                       alt={title || 'Twitter PicLink thumbnail'}
                       referrerPolicy="no-referrer"
                       onError={() => setPreviewImgError(true)}
-                      className="w-full h-auto max-h-[420px] object-contain bg-[#08080A] mx-auto block"
+                      className="w-full aspect-[1.91/1] object-cover bg-[#08080A] block"
                     />
                   ) : createdLink?.image_url && !imageUrl ? (
                     <img
                       src={createdLink.image_url}
                       alt={createdLink.title || 'Twitter PicLink thumbnail'}
                       referrerPolicy="no-referrer"
-                      className="w-full h-auto max-h-[420px] object-contain bg-[#08080A] mx-auto block"
+                      className="w-full aspect-[1.91/1] object-cover bg-[#08080A] block"
                     />
                   ) : (
-                    <div className="w-full aspect-video bg-gradient-to-br from-zinc-900 via-[#111115] to-emerald-950/25 flex flex-col items-center justify-center gap-2 px-4 text-center">
+                    <div className="w-full aspect-[1.91/1] bg-gradient-to-br from-zinc-900 via-[#111115] to-emerald-950/25 flex flex-col items-center justify-center gap-2 px-4 text-center">
                       <ImageIcon className="w-6 h-6 text-zinc-600" />
                       <span className="text-xs text-zinc-500">
-                        Upload an image on the left to preview your X / Twitter thumbnail
+                        Upload an image on the left to preview your X / Twitter card
                       </span>
                     </div>
                   )}
@@ -479,18 +561,24 @@ export function CreateTab({ data, onLinkCreated }: CreateTabProps) {
                     From {hostDomain} → {createdLink?.domain || previewDomain}
                   </span>
                   <span className="font-mono text-[11px] text-emerald-400 shrink-0">
-                    summary_large_image
+                    1.91:1 X Card
                   </span>
                 </div>
               </div>
 
+              {isTallOriginal && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+                  X.com forces link previews to 1.91:1 (landscape) and will crop the top &amp; bottom of this portrait/square image. Switch to <strong>Full (Blur)</strong> or <strong>Full (Dark)</strong> above to show the entire image without cropping.
+                </div>
+              )}
+
               <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs text-zinc-400 leading-relaxed">
                 <p>
-                  <strong className="text-zinc-200 font-medium">How it works:</strong>{' '}
-                  When you paste your PicLink in a post on X/Twitter, Twitter&apos;s crawler reads the <code className="font-mono text-zinc-300">twitter:image</code> card and shows your picture as a clickable thumbnail.
+                  <strong className="text-zinc-200 font-medium">Why X uses 16:9 (1.91:1):</strong>{' '}
+                  X/Twitter&apos;s <code className="font-mono text-zinc-300">summary_large_image</code> link card always renders in a 1.91:1 box. Using <strong>Full (Blur)</strong> fits 100% of tall or square pictures inside that box so nothing gets cut off.
                 </p>
                 <p>
-                  When any person clicks that card, {settings.site_name} immediately redirects them to your destination URL.
+                  Clicking the card on X redirects visitors directly to your destination URL ({settings.site_name}).
                 </p>
               </div>
             </div>
